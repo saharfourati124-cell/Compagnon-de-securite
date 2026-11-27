@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "622181148967",
+    "project_id": "compagnon-de-securite",
+    "storage_bucket": "compagnon-de-securite.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:622181148967:android:9bd989b0972fce662e6102",
+        "android_client_info": {
+          "package_name": "com.example.compagnon_de_securite"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "622181148967-i10v7g55cjkiqibcpo74aj8bfs9gi2du.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDdnfmGVIytddgDxAto4RA3VaK9KIgdE0M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "622181148967-i10v7g55cjkiqibcpo74aj8bfs9gi2du.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
