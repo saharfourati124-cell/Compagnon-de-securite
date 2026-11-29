@@ -1,4 +1,6 @@
+
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -8,6 +10,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'contacts_confiance.dart';
 
+import 'trajets_securite.dart';
+
+// ==========================================
+// ACCUEIL SCREEN
+// ==========================================
+
 class AccueilScreen extends StatefulWidget {
   const AccueilScreen({super.key});
 
@@ -16,147 +24,310 @@ class AccueilScreen extends StatefulWidget {
 }
 
 class _AccueilScreenState extends State<AccueilScreen> {
+
   final MapController mapController = MapController();
-  LatLng positionActuelle = const LatLng(34.4250, 8.7842); // Gafsa par défaut
+
+  final Battery battery = Battery();
+
+  LatLng positionActuelle =
+  const LatLng(34.4250, 8.7842);
+
   bool chargementPosition = false;
 
   bool partageActif = false;
-  int dureeMinutes = 60; // 15, 60, 240
+
+  int dureeMinutes = 60;
+
   DateTime? finPartage;
+
   Timer? timerPartage;
+
   StreamSubscription<Position>? positionStream;
 
-  Future<void> recupererPosition() async {
-    setState(() => chargementPosition = true);
+  // ==========================================
+  // AFFICHER MESSAGE
+  // ==========================================
+
+  void afficherMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  // ==========================================
+  // RECUPERER POSITION GPS
+  // ==========================================
+
+  Future<bool> recupererPosition() async {
+
+    if (mounted) {
+      setState(() {
+        chargementPosition = true;
+      });
+    }
+
     try {
-      bool serviceActif = await Geolocator.isLocationServiceEnabled();
+
+      bool serviceActif =
+      await Geolocator.isLocationServiceEnabled();
+
       if (!serviceActif) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Veuillez activer le GPS')),
-        );
-        setState(() => chargementPosition = false);
-        return;
+        afficherMessage('Veuillez activer le GPS.');
+        return false;
       }
 
-      LocationPermission permission = await Geolocator.checkPermission();
+      LocationPermission permission =
+      await Geolocator.checkPermission();
+
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
       }
 
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Permission de localisation refusée')),
+
+        afficherMessage(
+          'Permission de localisation refusee.',
         );
-        setState(() => chargementPosition = false);
-        return;
+
+        return false;
       }
 
       Position? pos;
+
       try {
+
         pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.medium,
             timeLimit: Duration(seconds: 20),
           ),
         );
+
       } catch (_) {
+
         pos = await Geolocator.getLastKnownPosition();
+
       }
 
-      if (!mounted) return;
+      if (!mounted) return false;
 
-      if (pos != null) {
+      if (pos == null) {
+
+        afficherMessage(
+          'Impossible de recuperer la position actuelle.',
+        );
+
+        return false;
+      }
+
+      final nouvellePosition = LatLng(
+        pos.latitude,
+        pos.longitude,
+      );
+
+      setState(() {
+        positionActuelle = nouvellePosition;
+      });
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          mapController.move(
+            nouvellePosition,
+            15,
+          );
+        }
+      });
+
+      return true;
+
+    } catch (e) {
+
+      afficherMessage('Erreur GPS: $e');
+
+      return false;
+
+    } finally {
+
+      if (mounted) {
         setState(() {
-          positionActuelle = LatLng(pos!.latitude, pos.longitude);
           chargementPosition = false;
         });
-
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            mapController.move(positionActuelle, 15);
-          }
-        });
-      } else {
-        setState(() => chargementPosition = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Impossible de récupérer la position actuelle'),
-          ),
-        );
       }
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => chargementPosition = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Impossible de récupérer la position actuelle'),
-        ),
-      );
     }
   }
 
+  // ==========================================
+  // DEMARRER PARTAGE DE POSITION
+  // ==========================================
+
   Future<void> demarrerPartage() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
 
-    await recupererPosition();
-    final battery = Battery();
-    int niveauBatterie = await battery.batteryLevel;
-    final maintenant = DateTime.now();
-    final fin = maintenant.add(Duration(minutes: dureeMinutes));
+    try {
 
-    setState(() {
-      partageActif = true;
-      finPartage = fin;
-    });
+      final user = FirebaseAuth.instance.currentUser;
 
-    await FirebaseFirestore.instance.collection('partages').doc(user.uid).set({
-      'actif': true,
-      'lat': positionActuelle.latitude,
-      'lng': positionActuelle.longitude,
-      'batterie': niveauBatterie,
-      'majLe': FieldValue.serverTimestamp(),
-      'finLe': Timestamp.fromDate(fin),
-      'autorises': [],
-    }, SetOptions(merge: true));
+      if (user == null) {
+        afficherMessage('Connectez-vous pour partager votre position.');
+        return;
+      }
 
-    positionStream?.cancel();
-    positionStream = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 10,
-      ),
-    ).listen((Position pos) async {
-      if (!partageActif) return;
-      int bat = await battery.batteryLevel;
-      if (!mounted) return;
-      setState(() {
-        positionActuelle = LatLng(pos.latitude, pos.longitude);
-      });
-      mapController.move(positionActuelle, mapController.camera.zoom);
+      if (partageActif) return;
 
-      await FirebaseFirestore.instance.collection('partages').doc(user.uid).set({
+      final gpsDisponible = await recupererPosition();
+
+      if (!gpsDisponible || !mounted) return;
+
+      final niveauBatterie = await battery.batteryLevel;
+
+      final maintenant = DateTime.now();
+
+      final fin = maintenant.add(
+        Duration(minutes: dureeMinutes),
+      );
+
+      // Enregistrer le partage dans Firebase
+
+      await FirebaseFirestore.instance
+          .collection('partages')
+          .doc(user.uid)
+          .set({
+
+        'uid': user.uid,
+        'email': user.email,
         'actif': true,
-        'lat': pos.latitude,
-        'lng': pos.longitude,
-        'batterie': bat,
-        'majLe': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    });
 
-    timerPartage?.cancel();
-    timerPartage = Timer(Duration(minutes: dureeMinutes), () {
-      arreterPartage();
-    });
+        'lat': positionActuelle.latitude,
+        'lng': positionActuelle.longitude,
+
+        'batterie': niveauBatterie,
+
+        'majLe': FieldValue.serverTimestamp(),
+
+        'finLe': Timestamp.fromDate(fin),
+
+        'autorises': [],
+
+      }, SetOptions(merge: true));
+
+      if (!mounted) return;
+
+      setState(() {
+        partageActif = true;
+        finPartage = fin;
+      });
+
+      // Suivre les changements de position
+
+      await positionStream?.cancel();
+
+      positionStream = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 10,
+        ),
+      ).listen((Position pos) async {
+
+        if (!partageActif || !mounted) return;
+
+        try {
+
+          final nouvellePosition = LatLng(
+            pos.latitude,
+            pos.longitude,
+          );
+
+          final bat = await battery.batteryLevel;
+
+          if (!mounted || !partageActif) return;
+
+          setState(() {
+            positionActuelle = nouvellePosition;
+          });
+
+          mapController.move(
+            nouvellePosition,
+            mapController.camera.zoom,
+          );
+
+          await FirebaseFirestore.instance
+              .collection('partages')
+              .doc(user.uid)
+              .set({
+
+            'actif': true,
+
+            'lat': pos.latitude,
+            'lng': pos.longitude,
+
+            'batterie': bat,
+
+            'majLe': FieldValue.serverTimestamp(),
+
+          }, SetOptions(merge: true));
+
+        } catch (e) {
+
+          debugPrint('Erreur mise a jour position: $e');
+
+        }
+      }, onError: (error) {
+
+        debugPrint('Erreur GPS Stream: $error');
+
+        if (mounted) {
+          afficherMessage('Erreur suivi GPS.');
+        }
+
+      });
+
+      // Arreter automatiquement apres la duree choisie
+
+      timerPartage?.cancel();
+
+      timerPartage = Timer(
+        Duration(minutes: dureeMinutes),
+            () {
+          arreterPartage();
+        },
+      );
+
+      afficherMessage('Partage de position active.');
+
+    } catch (e) {
+
+      if (mounted) {
+        setState(() {
+          partageActif = false;
+          finPartage = null;
+        });
+      }
+
+      afficherMessage('Erreur partage: $e');
+
+    }
   }
 
+  // ==========================================
+  // ARRETER PARTAGE
+  // ==========================================
+
   Future<void> arreterPartage() async {
+
     final user = FirebaseAuth.instance.currentUser;
-    positionStream?.cancel();
+
+    await positionStream?.cancel();
+
+    positionStream = null;
+
     timerPartage?.cancel();
+
+    timerPartage = null;
 
     if (mounted) {
       setState(() {
@@ -166,48 +337,110 @@ class _AccueilScreenState extends State<AccueilScreen> {
     }
 
     if (user != null) {
-      await FirebaseFirestore.instance.collection('partages').doc(user.uid).set({
-        'actif': false,
-      }, SetOptions(merge: true));
+
+      try {
+
+        await FirebaseFirestore.instance
+            .collection('partages')
+            .doc(user.uid)
+            .set({
+
+          'actif': false,
+          'finLe': FieldValue.serverTimestamp(),
+
+        }, SetOptions(merge: true));
+
+        afficherMessage('Partage de position arrete.');
+
+      } catch (e) {
+
+        afficherMessage('Erreur arret partage: $e');
+
+      }
     }
   }
 
+  // ==========================================
+  // ALERTE SOS
+  // ==========================================
+
   Future<void> envoyerAlerteSos() async {
-    final user = FirebaseAuth.instance.currentUser;
-    await recupererPosition();
 
-    await FirebaseFirestore.instance.collection('alertes').add({
-      'uid': user?.uid ?? '',
-      'type': 'sos',
-      'message': 'Alerte SOS déclenchée !',
-      'lat': positionActuelle.latitude,
-      'lng': positionActuelle.longitude,
-      'creeLe': FieldValue.serverTimestamp(),
-      'destinataires': [],
-    });
+    try {
 
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Alerte SOS envoyée')),
-    );
+      final user = FirebaseAuth.instance.currentUser;
+
+      if (user == null) {
+        afficherMessage('Connectez-vous pour envoyer une alerte SOS.');
+        return;
+      }
+
+      final gpsDisponible = await recupererPosition();
+
+      if (!gpsDisponible || !mounted) return;
+
+      await FirebaseFirestore.instance
+          .collection('alertes')
+          .add({
+
+        'uid': user.uid,
+
+        'type': 'sos',
+
+        'message': 'Alerte SOS declenchee !',
+
+        'lat': positionActuelle.latitude,
+        'lng': positionActuelle.longitude,
+
+        'creeLe': FieldValue.serverTimestamp(),
+
+        'destinataires': [],
+
+      });
+
+      afficherMessage('Alerte SOS envoyee avec succes.');
+
+    } catch (e) {
+
+      afficherMessage('Erreur envoi SOS: $e');
+
+    }
   }
+
+  // ==========================================
+  // INIT STATE
+  // ==========================================
 
   @override
   void initState() {
     super.initState();
-    recupererPosition();
+
+    unawaited(recupererPosition());
   }
+
+  // ==========================================
+  // DISPOSE
+  // ==========================================
 
   @override
   void dispose() {
+
     positionStream?.cancel();
+
     timerPartage?.cancel();
+
     super.dispose();
   }
 
+  // ==========================================
+  // BUILD
+  // ==========================================
+
   @override
   Widget build(BuildContext context) {
+
     return Scaffold(
+
       appBar: AppBar(
         title: const Text('Accueil - Carte'),
         actions: [
@@ -225,51 +458,88 @@ class _AccueilScreenState extends State<AccueilScreen> {
           ),
         ],
       ),
+
       body: Column(
         children: [
+
+          // ====================================
+          // INDICATEUR PARTAGE ACTIF
+          // ====================================
+
           if (partageActif)
+
             Container(
               width: double.infinity,
+
               color: Colors.green.shade700,
+
               padding: const EdgeInsets.all(10),
+
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                mainAxisAlignment:
+                MainAxisAlignment.spaceBetween,
+
                 children: [
-                  const Text(
-                    'Partage de position en cours',
-                    style: TextStyle(color: Colors.white),
+
+                  const Expanded(
+                    child: Text(
+                      'Partage de position en cours',
+                      style: TextStyle(
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
+
                   TextButton(
                     onPressed: arreterPartage,
+
                     child: const Text(
-                      'Arrêter',
-                      style: TextStyle(color: Colors.white),
+                      'Arreter',
+                      style: TextStyle(
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
+
+          // ====================================
+          // CARTE GPS
+          // ====================================
+
           Expanded(
             child: Stack(
               children: [
+
                 FlutterMap(
+
                   mapController: mapController,
+
                   options: MapOptions(
                     initialCenter: positionActuelle,
                     initialZoom: 15,
                   ),
+
                   children: [
+
                     TileLayer(
                       urlTemplate:
-                      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-                      userAgentPackageName: 'tn.isaeg.compagnon_de_securite',
+                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+
+                      userAgentPackageName:
+                      'com.example.compagnon_de_securite',
                     ),
+
                     MarkerLayer(
                       markers: [
+
                         Marker(
                           point: positionActuelle,
+
                           width: 40,
                           height: 40,
+
                           child: const Icon(
                             Icons.location_on,
                             color: Colors.red,
@@ -278,70 +548,153 @@ class _AccueilScreenState extends State<AccueilScreen> {
                         ),
                       ],
                     ),
+
                     const RichAttributionWidget(
                       attributions: [
-                        TextSourceAttribution('© OpenStreetMap'),
-                        TextSourceAttribution('© Esri'),
+                        TextSourceAttribution(
+                          '© OpenStreetMap contributors',
+                        ),
                       ],
                     ),
                   ],
                 ),
+
                 if (chargementPosition)
+
                   const Positioned(
                     top: 12,
                     right: 12,
+
                     child: CircularProgressIndicator(),
                   ),
+
               ],
             ),
           ),
+
+          // ====================================
+          // BOUTONS ET OPTIONS
+          // ====================================
+
           Padding(
             padding: const EdgeInsets.all(16),
+
             child: Column(
               children: [
+
+                // DUREE PARTAGE
+
                 DropdownButton<int>(
+
                   value: dureeMinutes,
+
                   isExpanded: true,
+
                   items: const [
-                    DropdownMenuItem(value: 15, child: Text('Durée : 15 min')),
-                    DropdownMenuItem(value: 60, child: Text('Durée : 1 h')),
-                    DropdownMenuItem(value: 240, child: Text('Durée : 4 h')),
+
+                    DropdownMenuItem(
+                      value: 15,
+                      child: Text('Duree : 15 min'),
+                    ),
+
+                    DropdownMenuItem(
+                      value: 60,
+                      child: Text('Duree : 1 h'),
+                    ),
+
+                    DropdownMenuItem(
+                      value: 240,
+                      child: Text('Duree : 4 h'),
+                    ),
                   ],
+
                   onChanged: partageActif
                       ? null
                       : (val) {
+
                     if (val != null) {
-                      setState(() => dureeMinutes = val);
+                      setState(() {
+                        dureeMinutes = val;
+                      });
                     }
                   },
                 ),
+
                 const SizedBox(height: 10),
-                ElevatedButton(
-                  onPressed: partageActif ? arreterPartage : demarrerPartage,
-                  child: Text(
-                    partageActif
-                        ? 'Arrêter le partage'
-                        : 'Partager ma position',
+
+                // PARTAGER POSITION
+
+                SizedBox(
+                  width: double.infinity,
+
+                  child: ElevatedButton(
+
+                    onPressed: partageActif
+                        ? arreterPartage
+                        : demarrerPartage,
+
+                    child: Text(
+                      partageActif
+                          ? 'Arreter le partage'
+                          : 'Partager ma position',
+                    ),
                   ),
                 ),
+
                 const SizedBox(height: 10),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.red,
-                    foregroundColor: Colors.white,
+
+                // SOS
+
+                SizedBox(
+                  width: double.infinity,
+
+                  child: ElevatedButton(
+
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red,
+                      foregroundColor: Colors.white,
+                    ),
+
+                    onLongPress: envoyerAlerteSos,
+
+                    onPressed: () {
+                      afficherMessage(
+                        'Appui long sur SOS pour envoyer l alerte.',
+                      );
+                    },
+
+                    child: const Text('SOS'),
                   ),
-                  onLongPress: envoyerAlerteSos,
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Appui long sur SOS pour envoyer l\'alerte',
+                ),
+
+                const SizedBox(height: 10),
+
+                // TRAJETS ET IA
+
+                SizedBox(
+                  width: double.infinity,
+
+                  child: ElevatedButton(
+
+                    onPressed: () {
+
+                      Navigator.push(
+                        context,
+
+                        MaterialPageRoute(
+                          builder: (context) =>
+                          const TrajetsSecuriteScreen(),
                         ),
-                      ),
-                    );
-                  },
-                  child: const Text('SOS'),
+                      );
+
+                    },
+
+                    child: const Text(
+                      'Trajets & IA (F5 / F7 / F10)',
+                    ),
+                  ),
                 ),
+
               ],
             ),
           ),
