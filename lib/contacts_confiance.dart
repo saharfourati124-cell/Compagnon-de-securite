@@ -266,7 +266,6 @@ class _ContactsConfianceScreenState extends State<ContactsConfianceScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Bloc 1 : Recherche par email + bouton d'invitation
           Card(
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
@@ -478,7 +477,7 @@ class _ContactsConfianceScreenState extends State<ContactsConfianceScreen> {
 
           const SizedBox(height: 18),
 
-          // Bloc 3 : Contacts acceptés ("accepted") + suppression
+
           const Text(
             'Mes contacts de confiance',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
@@ -503,7 +502,7 @@ class _ContactsConfianceScreenState extends State<ContactsConfianceScreen> {
               }
 
               final acceptes = (snap.data?.docs ?? []).where((doc) {
-                final data = doc.data();
+                final Map<String, dynamic> data = doc.data();
                 return (data['status'] ?? '').toString() == 'accepted';
               }).toList();
 
