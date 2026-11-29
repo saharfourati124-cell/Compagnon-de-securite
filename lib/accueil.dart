@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'contacts_confiance.dart';
 
 class AccueilScreen extends StatefulWidget {
   const AccueilScreen({super.key});
@@ -209,6 +210,20 @@ class _AccueilScreenState extends State<AccueilScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Accueil - Carte'),
+        actions: [
+          IconButton(
+            tooltip: 'Contacts de confiance',
+            icon: const Icon(Icons.people_alt_outlined),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const ContactsConfianceScreen(),
+                ),
+              );
+            },
+          ),
+        ],
       ),
       body: Column(
         children: [
