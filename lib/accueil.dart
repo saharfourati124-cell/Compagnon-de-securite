@@ -17,7 +17,7 @@ class AccueilScreen extends StatefulWidget {
 class _AccueilScreenState extends State<AccueilScreen> {
   final MapController mapController = MapController();
   LatLng positionActuelle = const LatLng(34.4250, 8.7842); // Gafsa par défaut
-  bool chargementPosition = true;
+  bool chargementPosition = false;
 
   bool partageActif = false;
   int dureeMinutes = 60; // 15, 60, 240
@@ -26,38 +26,75 @@ class _AccueilScreenState extends State<AccueilScreen> {
   StreamSubscription<Position>? positionStream;
 
   Future<void> recupererPosition() async {
-    bool serviceActif = await Geolocator.isLocationServiceEnabled();
-    if (!serviceActif) {
+    setState(() => chargementPosition = true);
+    try {
+      bool serviceActif = await Geolocator.isLocationServiceEnabled();
+      if (!serviceActif) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Veuillez activer le GPS')),
+        );
+        setState(() => chargementPosition = false);
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Permission de localisation refusée')),
+        );
+        setState(() => chargementPosition = false);
+        return;
+      }
+
+      Position? pos;
+      try {
+        pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.medium,
+            timeLimit: Duration(seconds: 20),
+          ),
+        );
+      } catch (_) {
+        pos = await Geolocator.getLastKnownPosition();
+      }
+
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Veuillez activer le GPS')),
-      );
-      setState(() => chargementPosition = false);
-      return;
-    }
 
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
+      if (pos != null) {
+        setState(() {
+          positionActuelle = LatLng(pos!.latitude, pos.longitude);
+          chargementPosition = false;
+        });
 
-    if (permission == LocationPermission.denied ||
-        permission == LocationPermission.deniedForever) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            mapController.move(positionActuelle, 15);
+          }
+        });
+      } else {
+        setState(() => chargementPosition = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Impossible de récupérer la position actuelle'),
+          ),
+        );
+      }
+    } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Permission de localisation refusée')),
-      );
       setState(() => chargementPosition = false);
-      return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Impossible de récupérer la position actuelle'),
+        ),
+      );
     }
-
-    Position pos = await Geolocator.getCurrentPosition();
-    if (!mounted) return;
-    setState(() {
-      positionActuelle = LatLng(pos.latitude, pos.longitude);
-      chargementPosition = false;
-    });
-    mapController.move(positionActuelle, 15);
   }
 
   Future<void> demarrerPartage() async {
@@ -198,39 +235,48 @@ class _AccueilScreenState extends State<AccueilScreen> {
               ),
             ),
           Expanded(
-            child: chargementPosition
-                ? const Center(child: CircularProgressIndicator())
-                : FlutterMap(
-              mapController: mapController,
-              options: MapOptions(
-                initialCenter: positionActuelle,
-                initialZoom: 15,
-              ),
+            child: Stack(
               children: [
-                TileLayer(
-                  urlTemplate:
-                  'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.example.compagnon_de_securite',
-                ),
-                MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: positionActuelle,
-                      width: 40,
-                      height: 40,
-                      child: const Icon(
-                        Icons.location_on,
-                        color: Colors.red,
-                        size: 40,
-                      ),
+                FlutterMap(
+                  mapController: mapController,
+                  options: MapOptions(
+                    initialCenter: positionActuelle,
+                    initialZoom: 15,
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate:
+                      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+                      userAgentPackageName: 'tn.isaeg.compagnon_de_securite',
+                    ),
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: positionActuelle,
+                          width: 40,
+                          height: 40,
+                          child: const Icon(
+                            Icons.location_on,
+                            color: Colors.red,
+                            size: 40,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const RichAttributionWidget(
+                      attributions: [
+                        TextSourceAttribution('© OpenStreetMap'),
+                        TextSourceAttribution('© Esri'),
+                      ],
                     ),
                   ],
                 ),
-                const RichAttributionWidget(
-                  attributions: [
-                    TextSourceAttribution('© OpenStreetMap'),
-                  ],
-                ),
+                if (chargementPosition)
+                  const Positioned(
+                    top: 12,
+                    right: 12,
+                    child: CircularProgressIndicator(),
+                  ),
               ],
             ),
           ),
@@ -273,7 +319,9 @@ class _AccueilScreenState extends State<AccueilScreen> {
                   onPressed: () {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Appui long sur SOS pour envoyer l\'alerte'),
+                        content: Text(
+                          'Appui long sur SOS pour envoyer l\'alerte',
+                        ),
                       ),
                     );
                   },
