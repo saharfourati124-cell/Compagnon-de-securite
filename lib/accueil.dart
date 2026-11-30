@@ -49,9 +49,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // ==========================================
-  // CONTACTS AUTORISES
-  // ==========================================
 
   Future<List<String>> obtenirContactsAutorises(
       String monId) async {
@@ -165,9 +162,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     }
   }
 
-  // ==========================================
-  // DEMARRER PARTAGE
-  // ==========================================
 
   Future<void> demarrerPartage() async {
     try {
@@ -292,9 +286,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     }
   }
 
-  // ==========================================
-  // ARRETER PARTAGE
-  // ==========================================
 
   Future<void> arreterPartage() async {
     final user = FirebaseAuth.instance.currentUser;
@@ -326,9 +317,7 @@ class _AccueilScreenState extends State<AccueilScreen> {
     }
   }
 
-  // ==========================================
-  // ALERTE SOS
-  // ==========================================
+
 
   Future<void> envoyerAlerteSos() async {
     try {
@@ -359,9 +348,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     }
   }
 
-  // ==========================================
-  // NAVIGATION CONTACTS
-  // ==========================================
 
   void ouvrirContacts() {
     Navigator.push(
@@ -372,9 +358,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // ==========================================
-  // NAVIGATION SUIVI PROCHE
-  // ==========================================
 
   void ouvrirSuiviProche() {
     Navigator.push(
@@ -385,9 +368,7 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // ==========================================
-  // INIT STATE
-  // ==========================================
+
 
   @override
   void initState() {
@@ -395,9 +376,7 @@ class _AccueilScreenState extends State<AccueilScreen> {
     unawaited(recupererPosition());
   }
 
-  // ==========================================
-  // DISPOSE
-  // ==========================================
+
 
   @override
   void dispose() {
@@ -406,9 +385,7 @@ class _AccueilScreenState extends State<AccueilScreen> {
     super.dispose();
   }
 
-  // ==========================================
-  // BUILD
-  // ==========================================
+
 
   @override
   Widget build(BuildContext context) {

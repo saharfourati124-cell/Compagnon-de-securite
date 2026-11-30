@@ -23,8 +23,7 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Compagnon de sécurité',
+      debugShowCheckedModeBanner: false, title: 'Compagnon de sécurité',
       home: const ConnexionScreen(),
     );
   }

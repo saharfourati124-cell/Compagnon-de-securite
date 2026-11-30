@@ -111,8 +111,7 @@ class _ConnexionScreenState extends State<ConnexionScreen> {
 
     if (email.isEmpty || !email.contains('@')) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Entrez votre adresse e-mail'),
+        const SnackBar(content: Text('Entrez votre adresse e-mail'),
         ),
       );
       return;

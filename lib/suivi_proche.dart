@@ -211,8 +211,7 @@ class PositionContactScreen extends StatelessWidget {
           if (!snapshot.hasData ||
               !snapshot.data!.exists) {
             return const Center(
-              child: Text(
-                'Ce contact n a pas encore partage sa position.',
+              child: Text('Ce contact n a pas encore partage sa position.',
                 textAlign: TextAlign.center,
               ),
             );
@@ -224,8 +223,7 @@ class PositionContactScreen extends StatelessWidget {
 
           if (data['actif'] != true) {
             return const Center(
-              child: Text(
-                'Ce contact ne partage pas sa position actuellement.',
+              child: Text('Ce contact ne partage pas sa position actuellement.',
                 textAlign: TextAlign.center,
               ),
             );
@@ -233,8 +231,7 @@ class PositionContactScreen extends StatelessWidget {
 
           // Verifier si l utilisateur est autorise
 
-          final List<String> autorises =
-          (data['autorises'] as List? ?? [])
+          final List<String> autorises = (data['autorises'] as List? ?? [])
               .map((e) => e.toString())
               .toList();
 
