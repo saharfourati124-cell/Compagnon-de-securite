@@ -332,9 +332,7 @@ class _AccueilScreenState extends State<AccueilScreen> {
 
       if (!gpsDisponible || !mounted) return;
 
-      await db.collection('alertes').add({
-        'uid': user.uid,
-        'type': 'sos',
+      await db.collection('alertes').add({'uid': user.uid, 'type': 'sos',
         'message': 'Alerte SOS declenchee !',
         'lat': positionActuelle.latitude,
         'lng': positionActuelle.longitude,

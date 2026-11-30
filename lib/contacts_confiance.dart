@@ -519,7 +519,8 @@ class _ContactsConfianceScreenState extends State<ContactsConfianceScreen> {
                 children: acceptes.map((doc) {
                   final Map<String, dynamic> data = doc.data();
                   final bool jaiEnvoye = data['fromUid'] == monId;
-                  final String nomContact = jaiEnvoye ? (data['toNom'] ?? data['toEmail'] ?? 'Contact').toString() : (data['fromNom'] ?? data['fromEmail'] ?? 'Contact')
+                  final String nomContact = jaiEnvoye ? (data['toNom'] ?? data['toEmail'] ?? 'Contact').toString()
+                      : (data['fromNom'] ?? data['fromEmail'] ?? 'Contact')
                       .toString();
                   final String mailContact = jaiEnvoye
                       ? (data['toEmail'] ?? '').toString()

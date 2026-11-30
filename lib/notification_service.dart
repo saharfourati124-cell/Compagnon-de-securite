@@ -20,8 +20,7 @@ class NotificationService {
 
     const AndroidInitializationSettings androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
 
-    const InitializationSettings settings = InitializationSettings(android: androidSettings,
-    );
+    const InitializationSettings settings = InitializationSettings(android: androidSettings,);
 
     await _notifications.initialize(settings);
 
