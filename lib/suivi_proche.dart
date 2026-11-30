@@ -152,9 +152,6 @@ class SuiviProcheScreen extends StatelessWidget {
   }
 }
 
-// ==========================================
-// POSITION EN DIRECT DU CONTACT
-// ==========================================
 
 class PositionContactScreen extends StatelessWidget {
   final String uidContact;
@@ -219,7 +216,6 @@ class PositionContactScreen extends StatelessWidget {
 
           final data = snapshot.data!.data()!;
 
-          // Verifier si le partage est actif
 
           if (data['actif'] != true) {
             return const Center(
@@ -229,7 +225,6 @@ class PositionContactScreen extends StatelessWidget {
             );
           }
 
-          // Verifier si l utilisateur est autorise
 
           final List<String> autorises = (data['autorises'] as List? ?? [])
               .map((e) => e.toString())

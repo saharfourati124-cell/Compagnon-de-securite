@@ -179,8 +179,7 @@ class _InscriptionScreenState extends State<InscriptionScreen> {
 
                 const SizedBox(height: 20),
 
-                const Text(
-                  'Créer un compte',
+                const Text('Créer un compte',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 27,
