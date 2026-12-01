@@ -28,7 +28,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
   StreamSubscription<Position>? _positionStream;
   Timer? _dureeTimer;
 
-  // SOS : variables d'écoute des alertes
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
   _sosSubscription;
 
@@ -53,7 +52,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     super.initState();
     _chargerPositionInitiale();
 
-    // Démarrer l'écoute des alertes SOS
     _ecouterAlertesSos();
   }
 
@@ -62,13 +60,11 @@ class _AccueilScreenState extends State<AccueilScreen> {
     _positionStream?.cancel();
     _dureeTimer?.cancel();
 
-    // Arrêter l'écoute des alertes SOS
     _sosSubscription?.cancel();
 
     super.dispose();
   }
 
-  // Afficher un message
   void _afficherMessage(String message) {
     if (!mounted) return;
 
@@ -80,7 +76,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // Vérifier les permissions GPS
   Future<bool> _verifierPermissionGps() async {
     final serviceActif =
     await Geolocator.isLocationServiceEnabled();
@@ -107,7 +102,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     return true;
   }
 
-  // Charger la position actuelle
   Future<void> _chargerPositionInitiale({
     bool recentrer = true,
   }) async {
@@ -156,7 +150,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     }
   }
 
-  // Démarrer le partage de position
   Future<void> _demarrerPartage() async {
     if (_partageActif) return;
 
@@ -185,7 +178,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
 
       _mapController.move(point, 15);
 
-      // Enregistrer la première position
       await PartageService.mettreAJourPosition(
         position: pos,
         destination:
@@ -199,7 +191,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
         _partageActif = true;
       });
 
-      // Arrêt automatique après la durée sélectionnée
       _dureeTimer?.cancel();
 
       final duree = _durees[_dureeSelectionnee] ??
@@ -211,7 +202,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
         }
       });
 
-      // Suivre les changements de position GPS
       await _positionStream?.cancel();
 
       _positionStream = Geolocator.getPositionStream(
@@ -271,7 +261,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     }
   }
 
-  // Arrêter le partage
   Future<void> _arreterPartage() async {
     if (!_partageActif) return;
 
@@ -304,7 +293,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     }
   }
 
-  // Envoyer une alerte SOS aux contacts acceptés
   Future<void> _declencherSos() async {
     final user = FirebaseAuth.instance.currentUser;
 
@@ -320,14 +308,12 @@ class _AccueilScreenState extends State<AccueilScreen> {
 
       if (!ok || !mounted) return;
 
-      // Récupérer la position GPS actuelle
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
         ),
       );
 
-      // Récupérer les contacts de confiance
       final contactsSnapshot = await FirebaseFirestore.instance
           .collection('trusted_contacts')
           .where(
@@ -336,7 +322,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
       )
           .get();
 
-      // Garder uniquement les contacts acceptés
       final List<String> destinataires = [];
 
       for (final doc in contactsSnapshot.docs) {
@@ -362,7 +347,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
         return;
       }
 
-      // Enregistrer l'alerte SOS dans Firestore
       await FirebaseFirestore.instance
           .collection('alertes_sos')
           .add({
@@ -388,7 +372,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     }
   }
 
-  // Écouter les alertes SOS destinées à l'utilisateur connecté
   void _ecouterAlertesSos() {
     final user = FirebaseAuth.instance.currentUser;
 
@@ -405,7 +388,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
         .snapshots()
         .listen(
           (snapshot) {
-        // Ignorer les anciennes alertes au premier chargement
         if (_premierChargementSos) {
           _premierChargementSos = false;
           return;
@@ -445,7 +427,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // Afficher l'alerte SOS reçue
   void _afficherAlerteSos(
       String email,
       double latitude,
@@ -498,7 +479,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // Ouvrir les contacts de confiance
   void _ouvrirContacts() {
     Navigator.push(
       context,
@@ -508,7 +488,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // Ouvrir la page des trajets
   void _ouvrirTrajets() {
     Navigator.push(
       context,
@@ -518,7 +497,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // Construire la carte
   Widget _construireCarte() {
     return FlutterMap(
       mapController: _mapController,
@@ -575,7 +553,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
       ),
       body: Column(
         children: [
-          // Indicateur du partage actif
           if (_partageActif)
             Container(
               width: double.infinity,
@@ -641,7 +618,7 @@ class _AccueilScreenState extends State<AccueilScreen> {
             ),
           ),
 
-          // Commandes
+
           Padding(
             padding: const EdgeInsets.fromLTRB(
               16,
@@ -651,7 +628,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
             ),
             child: Column(
               children: [
-                // Choisir la durée
                 DropdownButtonFormField<String>(
                   initialValue: _dureeSelectionnee,
                   decoration: const InputDecoration(
@@ -677,7 +653,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
 
                 const SizedBox(height: 12),
 
-                // Partager position
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
@@ -699,7 +674,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
 
                 const SizedBox(height: 8),
 
-                // Contacts de confiance
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
@@ -711,7 +685,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
 
                 const SizedBox(height: 8),
 
-                // SOS
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
@@ -729,7 +702,6 @@ class _AccueilScreenState extends State<AccueilScreen> {
 
                 const SizedBox(height: 8),
 
-                // Trajets et IA
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
