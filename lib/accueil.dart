@@ -1,17 +1,15 @@
-
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:battery_plus/battery_plus.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:latlong2/latlong.dart';
 
 import 'contacts_confiance.dart';
-import 'trajets_securite.dart';
-import 'suivi_proche.dart';
+import 'partage_service.dart';
+import 'trajets_securite.dart' hide PartageService;
 
 class AccueilScreen extends StatefulWidget {
   const AccueilScreen({super.key});
@@ -21,24 +19,57 @@ class AccueilScreen extends StatefulWidget {
 }
 
 class _AccueilScreenState extends State<AccueilScreen> {
-  final MapController mapController = MapController();
-  final Battery battery = Battery();
+  final MapController _mapController = MapController();
 
-  LatLng positionActuelle = const LatLng(34.4250, 8.7842);
+  LatLng _centreCarte = const LatLng(34.4311, 8.7757);
 
-  bool chargementPosition = false;
-  bool partageActif = false;
+  Position? _positionActuelle;
 
-  int dureeMinutes = 60;
+  StreamSubscription<Position>? _positionStream;
+  Timer? _dureeTimer;
 
-  DateTime? finPartage;
+  // SOS : variables d'écoute des alertes
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>?
+  _sosSubscription;
 
-  Timer? timerPartage;
-  StreamSubscription<Position>? positionStream;
+  bool _premierChargementSos = true;
 
-  final FirebaseFirestore db = FirebaseFirestore.instance;
+  final Set<String> _alertesDejaTraitees = {};
 
-  void afficherMessage(String message) {
+  bool _partageActif = false;
+  bool _chargementPosition = false;
+
+  String _dureeSelectionnee = '1 h';
+
+  final Map<String, Duration> _durees = const {
+    '15 min': Duration(minutes: 15),
+    '30 min': Duration(minutes: 30),
+    '1 h': Duration(hours: 1),
+    '2 h': Duration(hours: 2),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _chargerPositionInitiale();
+
+    // Démarrer l'écoute des alertes SOS
+    _ecouterAlertesSos();
+  }
+
+  @override
+  void dispose() {
+    _positionStream?.cancel();
+    _dureeTimer?.cancel();
+
+    // Arrêter l'écoute des alertes SOS
+    _sosSubscription?.cancel();
+
+    super.dispose();
+  }
+
+  // Afficher un message
+  void _afficherMessage(String message) {
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -49,321 +80,426 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // ==========================================
-  // CONTACTS AUTORISES
-  // ==========================================
+  // Vérifier les permissions GPS
+  Future<bool> _verifierPermissionGps() async {
+    final serviceActif =
+    await Geolocator.isLocationServiceEnabled();
 
-  Future<List<String>> obtenirContactsAutorises(
-      String monId) async {
-    final resultat = await db
-        .collection('trusted_contacts')
-        .where('participants', arrayContains: monId)
-        .get();
-
-    final List<String> contacts = [];
-
-    for (final doc in resultat.docs) {
-      final data = doc.data();
-
-      if (data['status'] != 'accepted') continue;
-
-      final fromUid = data['fromUid']?.toString();
-      final toUid = data['toUid']?.toString();
-
-      if (fromUid == monId && toUid != null) {
-        contacts.add(toUid);
-      } else if (toUid == monId && fromUid != null) {
-        contacts.add(fromUid);
-      }
+    if (!serviceActif) {
+      _afficherMessage('Veuillez activer le GPS.');
+      return false;
     }
 
-    return contacts.toSet().toList();
+    var permission = await Geolocator.checkPermission();
+
+    if (permission == LocationPermission.denied) {
+      permission = await Geolocator.requestPermission();
+    }
+
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      _afficherMessage(
+        'Permission de localisation refusée.',
+      );
+      return false;
+    }
+
+    return true;
   }
 
-  // ==========================================
-  // RECUPERER POSITION GPS
-  // ==========================================
+  // Charger la position actuelle
+  Future<void> _chargerPositionInitiale({
+    bool recentrer = true,
+  }) async {
+    if (_chargementPosition) return;
 
-  Future<bool> recupererPosition() async {
-    if (mounted) {
-      setState(() {
-        chargementPosition = true;
-      });
-    }
+    setState(() {
+      _chargementPosition = true;
+    });
 
     try {
-      final serviceActif =
-      await Geolocator.isLocationServiceEnabled();
+      final ok = await _verifierPermissionGps();
 
-      if (!serviceActif) {
-        afficherMessage('Veuillez activer le GPS.');
-        return false;
-      }
+      if (!ok || !mounted) return;
 
-      LocationPermission permission =
-      await Geolocator.checkPermission();
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      );
 
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
+      if (!mounted) return;
 
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        afficherMessage(
-          'Autorisation de localisation refusee.',
-        );
-        return false;
-      }
-
-      Position? pos;
-
-      try {
-        pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 20),
-          ),
-        );
-      } catch (_) {
-        pos = await Geolocator.getLastKnownPosition();
-      }
-
-      if (!mounted) return false;
-
-      if (pos == null) {
-        afficherMessage(
-          'Impossible de recuperer votre position.',
-        );
-        return false;
-      }
-
-      final nouvellePosition = LatLng(
+      final point = LatLng(
         pos.latitude,
         pos.longitude,
       );
 
       setState(() {
-        positionActuelle = nouvellePosition;
+        _positionActuelle = pos;
+        _centreCarte = point;
       });
 
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          mapController.move(nouvellePosition, 15);
-        }
-      });
-
-      return true;
+      if (recentrer) {
+        _mapController.move(point, 15);
+      }
     } catch (e) {
-      afficherMessage('Erreur GPS : $e');
-      return false;
+      _afficherMessage(
+        'Erreur de localisation : $e',
+      );
     } finally {
       if (mounted) {
         setState(() {
-          chargementPosition = false;
+          _chargementPosition = false;
         });
       }
     }
   }
 
-  // ==========================================
-  // DEMARRER PARTAGE
-  // ==========================================
+  // Démarrer le partage de position
+  Future<void> _demarrerPartage() async {
+    if (_partageActif) return;
 
-  Future<void> demarrerPartage() async {
     try {
-      final user = FirebaseAuth.instance.currentUser;
+      final ok = await _verifierPermissionGps();
 
-      if (user == null) {
-        afficherMessage('Connectez-vous avant de continuer.');
-        return;
-      }
+      if (!ok || !mounted) return;
 
-      if (partageActif) return;
-
-      final contactsAutorises =
-      await obtenirContactsAutorises(user.uid);
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      );
 
       if (!mounted) return;
 
-      if (contactsAutorises.isEmpty) {
-        afficherMessage(
-          'Acceptez une invitation de contact de confiance avant le partage.',
-        );
-        return;
-      }
-
-      final gpsDisponible = await recupererPosition();
-
-      if (!gpsDisponible || !mounted) return;
-
-      final niveauBatterie = await battery.batteryLevel;
-
-      final maintenant = DateTime.now();
-
-      final fin = maintenant.add(
-        Duration(minutes: dureeMinutes),
+      final point = LatLng(
+        pos.latitude,
+        pos.longitude,
       );
 
-      await db.collection('partages').doc(user.uid).set({
-        'uid': user.uid,
-        'email': user.email,
-        'actif': true,
-        'lat': positionActuelle.latitude,
-        'lng': positionActuelle.longitude,
-        'batterie': niveauBatterie,
-        'majLe': FieldValue.serverTimestamp(),
-        'finLe': Timestamp.fromDate(fin),
-        'autorises': contactsAutorises,
-      }, SetOptions(merge: true));
+      setState(() {
+        _positionActuelle = pos;
+        _centreCarte = point;
+      });
+
+      _mapController.move(point, 15);
+
+      // Enregistrer la première position
+      await PartageService.mettreAJourPosition(
+        position: pos,
+        destination:
+        'Position partagee ($_dureeSelectionnee)',
+        statut: 'en_cours',
+      );
 
       if (!mounted) return;
 
       setState(() {
-        partageActif = true;
-        finPartage = fin;
+        _partageActif = true;
       });
 
-      await positionStream?.cancel();
+      // Arrêt automatique après la durée sélectionnée
+      _dureeTimer?.cancel();
 
-      positionStream = Geolocator.getPositionStream(
+      final duree = _durees[_dureeSelectionnee] ??
+          const Duration(hours: 1);
+
+      _dureeTimer = Timer(duree, () {
+        if (mounted && _partageActif) {
+          _arreterPartage();
+        }
+      });
+
+      // Suivre les changements de position GPS
+      await _positionStream?.cancel();
+
+      _positionStream = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
           distanceFilter: 10,
         ),
-      ).listen((Position pos) async {
-        if (!partageActif || !mounted) return;
+      ).listen(
+            (newPos) async {
+          if (!_partageActif || !mounted) return;
 
-        try {
-          final nouvellePosition = LatLng(
-            pos.latitude,
-            pos.longitude,
+          final newPoint = LatLng(
+            newPos.latitude,
+            newPos.longitude,
           );
-
-          final bat = await battery.batteryLevel;
-
-          if (!mounted || !partageActif) return;
 
           setState(() {
-            positionActuelle = nouvellePosition;
+            _positionActuelle = newPos;
+            _centreCarte = newPoint;
           });
 
-          mapController.move(
-            nouvellePosition,
-            mapController.camera.zoom,
+          _mapController.move(newPoint, 15);
+
+          try {
+            await PartageService.mettreAJourPosition(
+              position: newPos,
+              destination:
+              'Position partagee ($_dureeSelectionnee)',
+              statut: 'en_cours',
+            );
+          } catch (e) {
+            _afficherMessage(
+              'Erreur de mise à jour : $e',
+            );
+          }
+        },
+        onError: (error) {
+          _afficherMessage(
+            'Erreur GPS : $error',
           );
-
-          await db.collection('partages').doc(user.uid).set({
-            'actif': true,
-            'lat': pos.latitude,
-            'lng': pos.longitude,
-            'batterie': bat,
-            'majLe': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
-        } catch (e) {
-          debugPrint('Erreur mise a jour GPS : $e');
-        }
-      }, onError: (error) {
-        debugPrint('Erreur GPS Stream : $error');
-
-        if (mounted) {
-          afficherMessage('Erreur suivi GPS.');
-        }
-      });
-
-      timerPartage?.cancel();
-
-      timerPartage = Timer(
-        Duration(minutes: dureeMinutes),
-            () {
-          unawaited(arreterPartage());
         },
       );
 
-      afficherMessage('Partage de position active.');
+      _afficherMessage(
+        'Partage de position activé.',
+      );
     } catch (e) {
       if (mounted) {
         setState(() {
-          partageActif = false;
-          finPartage = null;
+          _partageActif = false;
         });
       }
 
-      afficherMessage('Erreur partage : $e');
+      _afficherMessage(
+        'Erreur partage : $e',
+      );
     }
   }
 
-  // ==========================================
-  // ARRETER PARTAGE
-  // ==========================================
+  // Arrêter le partage
+  Future<void> _arreterPartage() async {
+    if (!_partageActif) return;
 
-  Future<void> arreterPartage() async {
+    _dureeTimer?.cancel();
+
+    await _positionStream?.cancel();
+    _positionStream = null;
+
+    if (!mounted) return;
+
+    setState(() {
+      _partageActif = false;
+    });
+
+    try {
+      await PartageService.arreterPartage(
+        position: _positionActuelle,
+        destination:
+        'Position partagee ($_dureeSelectionnee)',
+        statut: 'arrete',
+      );
+
+      _afficherMessage(
+        'Partage de position arrêté.',
+      );
+    } catch (e) {
+      _afficherMessage(
+        'Erreur arrêt partage : $e',
+      );
+    }
+  }
+
+  // Envoyer une alerte SOS aux contacts acceptés
+  Future<void> _declencherSos() async {
     final user = FirebaseAuth.instance.currentUser;
 
-    await positionStream?.cancel();
-    positionStream = null;
-
-    timerPartage?.cancel();
-    timerPartage = null;
-
-    if (mounted) {
-      setState(() {
-        partageActif = false;
-        finPartage = null;
-      });
+    if (user == null) {
+      _afficherMessage(
+        'Veuillez vous connecter pour envoyer une alerte.',
+      );
+      return;
     }
 
-    if (user != null) {
-      try {
-        await db.collection('partages').doc(user.uid).set({
-          'actif': false,
-          'finLe': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-
-        afficherMessage('Partage de position arrete.');
-      } catch (e) {
-        afficherMessage('Erreur arret partage : $e');
-      }
-    }
-  }
-
-  // ==========================================
-  // ALERTE SOS
-  // ==========================================
-
-  Future<void> envoyerAlerteSos() async {
     try {
-      final user = FirebaseAuth.instance.currentUser;
+      final ok = await _verifierPermissionGps();
 
-      if (user == null) {
-        afficherMessage('Connectez-vous pour envoyer SOS.');
+      if (!ok || !mounted) return;
+
+      // Récupérer la position GPS actuelle
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
+      );
+
+      // Récupérer les contacts de confiance
+      final contactsSnapshot = await FirebaseFirestore.instance
+          .collection('trusted_contacts')
+          .where(
+        'participants',
+        arrayContains: user.uid,
+      )
+          .get();
+
+      // Garder uniquement les contacts acceptés
+      final List<String> destinataires = [];
+
+      for (final doc in contactsSnapshot.docs) {
+        final data = doc.data();
+
+        if (data['status'] != 'accepted') continue;
+
+        final participants =
+        List<String>.from(data['participants'] ?? []);
+
+        for (final participantUid in participants) {
+          if (participantUid != user.uid &&
+              !destinataires.contains(participantUid)) {
+            destinataires.add(participantUid);
+          }
+        }
+      }
+
+      if (destinataires.isEmpty) {
+        _afficherMessage(
+          'Aucun contact de confiance accepté.',
+        );
         return;
       }
 
-      final gpsDisponible = await recupererPosition();
-
-      if (!gpsDisponible || !mounted) return;
-
-      await db.collection('alertes').add({
+      // Enregistrer l'alerte SOS dans Firestore
+      await FirebaseFirestore.instance
+          .collection('alertes_sos')
+          .add({
         'uid': user.uid,
-        'type': 'sos',
-        'message': 'Alerte SOS declenchee !',
-        'lat': positionActuelle.latitude,
-        'lng': positionActuelle.longitude,
-        'creeLe': FieldValue.serverTimestamp(),
-        'destinataires': [],
+        'email': user.email,
+        'lat': pos.latitude,
+        'lng': pos.longitude,
+        'statut': 'nouvelle',
+        'destinataires': destinataires,
+        'createdAt': FieldValue.serverTimestamp(),
       });
 
-      afficherMessage('Alerte SOS envoyee avec succes.');
+      if (!mounted) return;
+
+      _afficherMessage(
+        'Alerte SOS enregistrée pour '
+            '${destinataires.length} contact(s).',
+      );
     } catch (e) {
-      afficherMessage('Erreur envoi SOS : $e');
+      _afficherMessage(
+        'Erreur SOS : $e',
+      );
     }
   }
 
-  // ==========================================
-  // NAVIGATION CONTACTS
-  // ==========================================
+  // Écouter les alertes SOS destinées à l'utilisateur connecté
+  void _ecouterAlertesSos() {
+    final user = FirebaseAuth.instance.currentUser;
 
-  void ouvrirContacts() {
+    if (user == null) return;
+
+    _sosSubscription?.cancel();
+
+    _sosSubscription = FirebaseFirestore.instance
+        .collection('alertes_sos')
+        .where(
+      'destinataires',
+      arrayContains: user.uid,
+    )
+        .snapshots()
+        .listen(
+          (snapshot) {
+        // Ignorer les anciennes alertes au premier chargement
+        if (_premierChargementSos) {
+          _premierChargementSos = false;
+          return;
+        }
+
+        for (final change in snapshot.docChanges) {
+          if (change.type != DocumentChangeType.added) {
+            continue;
+          }
+
+          final doc = change.doc;
+
+          if (_alertesDejaTraitees.contains(doc.id)) {
+            continue;
+          }
+
+          _alertesDejaTraitees.add(doc.id);
+
+          final data = doc.data();
+
+          if (data['statut'] != 'nouvelle') {
+            continue;
+          }
+
+          _afficherAlerteSos(
+            data['email']?.toString() ?? 'Contact',
+            (data['lat'] as num?)?.toDouble() ?? 0,
+            (data['lng'] as num?)?.toDouble() ?? 0,
+          );
+        }
+      },
+      onError: (error) {
+        _afficherMessage(
+          'Erreur écoute SOS : $error',
+        );
+      },
+    );
+  }
+
+  // Afficher l'alerte SOS reçue
+  void _afficherAlerteSos(
+      String email,
+      double latitude,
+      double longitude,
+      ) {
+    if (!mounted) return;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Row(
+            children: [
+              Icon(
+                Icons.warning,
+                color: Colors.red,
+              ),
+              SizedBox(width: 8),
+              Text('ALERTE SOS'),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Vous avez reçu une alerte de détresse !',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text('Contact : $email'),
+              const SizedBox(height: 8),
+              Text('Latitude : $latitude'),
+              Text('Longitude : $longitude'),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+              },
+              child: const Text('Fermer'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  // Ouvrir les contacts de confiance
+  void _ouvrirContacts() {
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -372,43 +508,48 @@ class _AccueilScreenState extends State<AccueilScreen> {
     );
   }
 
-  // ==========================================
-  // NAVIGATION SUIVI PROCHE
-  // ==========================================
-
-  void ouvrirSuiviProche() {
+  // Ouvrir la page des trajets
+  void _ouvrirTrajets() {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => const SuiviProcheScreen(),
+        builder: (_) => const TrajetsSecuriteScreen(),
       ),
     );
   }
 
-  // ==========================================
-  // INIT STATE
-  // ==========================================
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(recupererPosition());
+  // Construire la carte
+  Widget _construireCarte() {
+    return FlutterMap(
+      mapController: _mapController,
+      options: MapOptions(
+        initialCenter: _centreCarte,
+        initialZoom: 15,
+      ),
+      children: [
+        TileLayer(
+          urlTemplate:
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+          userAgentPackageName:
+          'tn.isaeg.compagnon_de_securite',
+        ),
+        MarkerLayer(
+          markers: [
+            Marker(
+              point: _centreCarte,
+              width: 44,
+              height: 44,
+              child: const Icon(
+                Icons.location_on,
+                color: Colors.red,
+                size: 38,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
   }
-
-  // ==========================================
-  // DISPOSE
-  // ==========================================
-
-  @override
-  void dispose() {
-    positionStream?.cancel();
-    timerPartage?.cancel();
-    super.dispose();
-  }
-
-  // ==========================================
-  // BUILD
-  // ==========================================
 
   @override
   Widget build(BuildContext context) {
@@ -417,205 +558,184 @@ class _AccueilScreenState extends State<AccueilScreen> {
         title: const Text('Accueil - Carte'),
         actions: [
           IconButton(
+            icon: const Icon(Icons.group_add_outlined),
             tooltip: 'Contacts de confiance',
-            icon: const Icon(Icons.people_alt_outlined),
-            onPressed: ouvrirContacts,
+            onPressed: _ouvrirContacts,
           ),
           IconButton(
-            tooltip: 'Suivi proche',
-            icon: const Icon(Icons.location_searching),
-            onPressed: ouvrirSuiviProche,
+            icon: const Icon(Icons.my_location),
+            tooltip: 'Ma position',
+            onPressed: () {
+              _chargerPositionInitiale(
+                recentrer: true,
+              );
+            },
           ),
         ],
       ),
-
       body: Column(
         children: [
-          if (partageActif)
+          // Indicateur du partage actif
+          if (_partageActif)
             Container(
               width: double.infinity,
-              color: Colors.green.shade700,
-              padding: const EdgeInsets.all(10),
+              color: Colors.green,
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 10,
+              ),
               child: Row(
-                mainAxisAlignment:
-                MainAxisAlignment.spaceBetween,
                 children: [
                   const Expanded(
                     child: Text(
                       'Partage de position en cours',
-                      style: TextStyle(color: Colors.white),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                   TextButton(
-                    onPressed: arreterPartage,
+                    onPressed: _arreterPartage,
                     child: const Text(
-                      'Arreter',
-                      style: TextStyle(color: Colors.white),
+                      'Arrêter',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
 
+          // Carte
           Expanded(
             child: Stack(
               children: [
-                FlutterMap(
-                  mapController: mapController,
-                  options: MapOptions(
-                    initialCenter: positionActuelle,
-                    initialZoom: 15,
-                  ),
-                  children: [
-                    TileLayer(
-                      urlTemplate:
-                      'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName:
-                      'com.example.compagnon_de_securite',
-                    ),
-                    MarkerLayer(
-                      markers: [
-                        Marker(
-                          point: positionActuelle,
-                          width: 40,
-                          height: 40,
-                          child: const Icon(
-                            Icons.location_on,
-                            color: Colors.red,
-                            size: 40,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const RichAttributionWidget(
-                      attributions: [
-                        TextSourceAttribution(
-                          '© OpenStreetMap contributors',
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                _construireCarte(),
 
-                if (chargementPosition)
-                  const Positioned(
-                    top: 12,
-                    right: 12,
-                    child: CircularProgressIndicator(),
-                  ),
-
+                // Bouton recentrage
                 Positioned(
-                  bottom: 12,
                   right: 12,
+                  bottom: 12,
                   child: FloatingActionButton.small(
-                    onPressed: recupererPosition,
-                    child: const Icon(Icons.my_location),
+                    heroTag: 'btn_recentrer_carte',
+                    onPressed: () {
+                      _chargerPositionInitiale(
+                        recentrer: true,
+                      );
+                    },
+                    child: _chargementPosition
+                        ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                      ),
+                    )
+                        : const Icon(Icons.my_location),
                   ),
                 ),
               ],
             ),
           ),
 
+          // Commandes
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(
+              16,
+              12,
+              16,
+              16,
+            ),
             child: Column(
               children: [
-                DropdownButton<int>(
-                  value: dureeMinutes,
-                  isExpanded: true,
-                  items: const [
-                    DropdownMenuItem(
-                      value: 15,
-                      child: Text('Duree : 15 min'),
-                    ),
-                    DropdownMenuItem(
-                      value: 60,
-                      child: Text('Duree : 1 h'),
-                    ),
-                    DropdownMenuItem(
-                      value: 240,
-                      child: Text('Duree : 4 h'),
-                    ),
-                  ],
-                  onChanged: partageActif
+                // Choisir la durée
+                DropdownButtonFormField<String>(
+                  initialValue: _dureeSelectionnee,
+                  decoration: const InputDecoration(
+                    labelText: 'Durée',
+                    border: UnderlineInputBorder(),
+                  ),
+                  items: _durees.keys.map((label) {
+                    return DropdownMenuItem<String>(
+                      value: label,
+                      child: Text('Durée : $label'),
+                    );
+                  }).toList(),
+                  onChanged: _partageActif
                       ? null
-                      : (val) {
-                    if (val != null) {
-                      setState(() {
-                        dureeMinutes = val;
-                      });
-                    }
+                      : (value) {
+                    if (value == null) return;
+
+                    setState(() {
+                      _dureeSelectionnee = value;
+                    });
                   },
                 ),
 
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
 
+                // Partager position
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: partageActif
-                        ? arreterPartage
-                        : demarrerPartage,
+                  child: OutlinedButton.icon(
+                    onPressed: _partageActif
+                        ? _arreterPartage
+                        : _demarrerPartage,
                     icon: Icon(
-                      partageActif
-                          ? Icons.stop_circle
-                          : Icons.share_location,
+                      _partageActif
+                          ? Icons.stop_circle_outlined
+                          : Icons.my_location,
                     ),
                     label: Text(
-                      partageActif
-                          ? 'Arreter le partage'
+                      _partageActif
+                          ? 'Arrêter le partage'
                           : 'Partager ma position',
                     ),
                   ),
                 ),
 
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
 
+                // Contacts de confiance
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: ouvrirSuiviProche,
-                    icon: const Icon(Icons.location_searching),
+                  child: OutlinedButton.icon(
+                    onPressed: _ouvrirContacts,
+                    icon: const Icon(Icons.gps_fixed),
                     label: const Text('Suivi proche'),
                   ),
                 ),
 
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
 
+                // SOS
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.red,
                       foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                      ),
                     ),
-                    onLongPress: envoyerAlerteSos,
-                    onPressed: () {
-                      afficherMessage(
-                        'Appui long sur SOS pour envoyer l alerte.',
-                      );
-                    },
+                    onPressed: _declencherSos,
                     child: const Text('SOS'),
                   ),
                 ),
 
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
 
+                // Trajets et IA
                 SizedBox(
                   width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                          const TrajetsSecuriteScreen(),
-                        ),
-                      );
-                    },
-                    child: const Text(
-                      'Trajets & IA (F5 / F7 / F10)',
-                    ),
+                  child: OutlinedButton.icon(
+                    onPressed: _ouvrirTrajets,
+                    icon: const Icon(Icons.route),
+                    label: const Text('Trajets & IA'),
                   ),
                 ),
               ],
