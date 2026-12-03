@@ -172,7 +172,7 @@ class _ConnexionScreenState extends State<ConnexionScreen> {
 
                 const SizedBox(height: 25),
 
-                // Logo
+
                 Center(
                   child: Container(
                     height: 100,
@@ -221,7 +221,7 @@ class _ConnexionScreenState extends State<ConnexionScreen> {
 
                 const SizedBox(height: 40),
 
-                // Email
+
                 const Text(
                   'Adresse e-mail',
                   style: TextStyle(
@@ -274,7 +274,7 @@ class _ConnexionScreenState extends State<ConnexionScreen> {
 
                 const SizedBox(height: 25),
 
-                // Password
+
                 const Text(
                   'Mot de passe',
                   style: TextStyle(

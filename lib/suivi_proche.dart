@@ -34,10 +34,8 @@ class SuiviProcheScreen extends StatelessWidget {
             .collection('trusted_contacts')
             .where('participants', arrayContains: monId)
             .snapshots(),
-
         builder: (context, snapshot) {
-          if (snapshot.connectionState ==
-              ConnectionState.waiting) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(
               child: CircularProgressIndicator(),
             );
@@ -57,13 +55,9 @@ class SuiviProcheScreen extends StatelessWidget {
 
           if (contacts.isEmpty) {
             return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  'Aucun contact de confiance accepte.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 16),
-                ),
+              child: Text(
+                'Aucun contact de confiance accepte.',
+                textAlign: TextAlign.center,
               ),
             );
           }
@@ -78,24 +72,19 @@ class SuiviProcheScreen extends StatelessWidget {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-
               const SizedBox(height: 12),
 
               ...contacts.map((doc) {
                 final data = doc.data();
 
-                final fromUid =
-                    data['fromUid']?.toString() ?? '';
+                final fromUid = data['fromUid']?.toString() ?? '';
+                final toUid = data['toUid']?.toString() ?? '';
 
-                final toUid =
-                    data['toUid']?.toString() ?? '';
+                final jaiEnvoye = fromUid == monId;
 
-                final bool jaiEnvoye = fromUid == monId;
+                final uidContact = jaiEnvoye ? toUid : fromUid;
 
-                final String uidContact =
-                jaiEnvoye ? toUid : fromUid;
-
-                final String nomContact = jaiEnvoye
+                final nomContact = jaiEnvoye
                     ? (data['toNom'] ?? data['toEmail'] ?? 'Contact')
                     .toString()
                     : (data['fromNom'] ??
@@ -103,7 +92,7 @@ class SuiviProcheScreen extends StatelessWidget {
                     'Contact')
                     .toString();
 
-                final String emailContact = jaiEnvoye
+                final emailContact = jaiEnvoye
                     ? (data['toEmail'] ?? '').toString()
                     : (data['fromEmail'] ?? '').toString();
 
@@ -152,7 +141,6 @@ class SuiviProcheScreen extends StatelessWidget {
   }
 }
 
-
 class PositionContactScreen extends StatelessWidget {
   final String uidContact;
   final String nomContact;
@@ -165,33 +153,19 @@ class PositionContactScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-
-    if (user == null) {
-      return const Scaffold(
-        body: Center(
-          child: Text('Session expiree.'),
-        ),
-      );
-    }
-
     return Scaffold(
       appBar: AppBar(
-        title: Text('Position de $nomContact'),
+        title: Text(nomContact),
         backgroundColor: const Color(0xFF7655A6),
         foregroundColor: Colors.white,
       ),
-
-      body: StreamBuilder<
-          DocumentSnapshot<Map<String, dynamic>>>(
+      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
         stream: FirebaseFirestore.instance
-            .collection('partages')
+            .collection('locations')
             .doc(uidContact)
             .snapshots(),
-
         builder: (context, snapshot) {
-          if (snapshot.connectionState ==
-              ConnectionState.waiting) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(
               child: CircularProgressIndicator(),
             );
@@ -199,169 +173,54 @@ class PositionContactScreen extends StatelessWidget {
 
           if (snapshot.hasError) {
             return Center(
-              child: Text(
-                'Erreur de lecture : ${snapshot.error}',
-              ),
+              child: Text('Erreur : ${snapshot.error}'),
             );
           }
 
-          if (!snapshot.hasData ||
-              !snapshot.data!.exists) {
+          if (!snapshot.hasData || !snapshot.data!.exists) {
             return const Center(
-              child: Text('Ce contact n a pas encore partage sa position.',
-                textAlign: TextAlign.center,
+              child: Text(
+                'Position non disponible.',
+                style: TextStyle(fontSize: 16),
               ),
             );
           }
 
           final data = snapshot.data!.data()!;
 
+          final latitude = (data['latitude'] as num?)?.toDouble();
+          final longitude = (data['longitude'] as num?)?.toDouble();
 
-          if (data['actif'] != true) {
+          if (latitude == null || longitude == null) {
             return const Center(
-              child: Text('Ce contact ne partage pas sa position actuellement.',
-                textAlign: TextAlign.center,
-              ),
+              child: Text('Coordonnees GPS invalides.'),
             );
           }
 
-
-          final List<String> autorises = (data['autorises'] as List? ?? [])
-              .map((e) => e.toString())
-              .toList();
-
-          if (!autorises.contains(user.uid)) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  'Vous n etes pas autorise a voir cette position.',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            );
-          }
-
-          // Verifier la date de fin
-
-          final finLe = data['finLe'];
-
-          if (finLe is Timestamp &&
-              DateTime.now().isAfter(finLe.toDate())) {
-            return const Center(
-              child: Text(
-                'La duree du partage est terminee.',
-              ),
-            );
-          }
-
-          final lat = data['lat'];
-          final lng = data['lng'];
-
-          if (lat is! num || lng is! num) {
-            return const Center(
-              child: Text(
-                'Position GPS indisponible.',
-              ),
-            );
-          }
-
-          final position = LatLng(
-            lat.toDouble(),
-            lng.toDouble(),
-          );
-
-          final batterie = data['batterie'];
-
-          final majLe = data['majLe'];
-
-          String dateMaj = 'Non disponible';
-
-          if (majLe is Timestamp) {
-            dateMaj = majLe.toDate().toLocal().toString();
-          }
+          final position = LatLng(latitude, longitude);
 
           return Column(
             children: [
-              // Informations du contact
-
-              Card(
-                margin: const EdgeInsets.all(12),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment:
-                    CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.location_on,
-                            color: Colors.green,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              nomContact,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 17,
-                              ),
-                            ),
-                          ),
-                          const Icon(
-                            Icons.circle,
-                            color: Colors.green,
-                            size: 12,
-                          ),
-                          const SizedBox(width: 5),
-                          const Text('En direct'),
-                        ],
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      Row(
-                        children: [
-                          const Icon(Icons.battery_std),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Batterie : ${batterie ?? '--'}%',
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 8),
-
-                      Row(
-                        children: [
-                          const Icon(Icons.access_time),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Derniere mise a jour : $dateMaj',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                color: const Color(0xFFF1ECF7),
+                child: Text(
+                  'Position actuelle de $nomContact',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
                   ),
+                  textAlign: TextAlign.center,
                 ),
               ),
 
-              // Carte
-
               Expanded(
                 child: FlutterMap(
-                  key: ValueKey(
-                    '${position.latitude}_${position.longitude}',
-                  ),
-
                   options: MapOptions(
                     initialCenter: position,
                     initialZoom: 16,
                   ),
-
                   children: [
                     TileLayer(
                       urlTemplate:
@@ -374,21 +233,22 @@ class PositionContactScreen extends StatelessWidget {
                       markers: [
                         Marker(
                           point: position,
-                          width: 50,
-                          height: 50,
-                          child: const Icon(
-                            Icons.location_on,
-                            color: Colors.red,
-                            size: 45,
+                          width: 100,
+                          height: 80,
+                          child: const Column(
+                            children: [
+                              Icon(
+                                Icons.location_on,
+                                color: Colors.red,
+                                size: 40,
+                              ),
+                              Icon(
+                                Icons.person_pin_circle,
+                                color: Color(0xFF7655A6),
+                                size: 25,
+                              ),
+                            ],
                           ),
-                        ),
-                      ],
-                    ),
-
-                    const RichAttributionWidget(
-                      attributions: [
-                        TextSourceAttribution(
-                          '© OpenStreetMap contributors',
                         ),
                       ],
                     ),
@@ -399,9 +259,9 @@ class PositionContactScreen extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: Text(
-                  'Latitude : ${position.latitude}\n'
-                      'Longitude : ${position.longitude}',
+                  'Latitude : $latitude\nLongitude : $longitude',
                   textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 14),
                 ),
               ),
             ],

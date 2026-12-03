@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -6,161 +7,139 @@ class ContactsConfianceScreen extends StatefulWidget {
   const ContactsConfianceScreen({super.key});
 
   @override
-  State<ContactsConfianceScreen> createState() => _ContactsConfianceScreenState();
+  State<ContactsConfianceScreen> createState() =>
+      _ContactsConfianceScreenState();
 }
 
-class _ContactsConfianceScreenState extends State<ContactsConfianceScreen> {
+class _ContactsConfianceScreenState
+    extends State<ContactsConfianceScreen> {
   final TextEditingController emailInput = TextEditingController();
   final FirebaseFirestore db = FirebaseFirestore.instance;
-  final User? userActuel = FirebaseAuth.instance.currentUser;
 
-  final Color violetTheme = const Color(0xFF7655A6);
+  User? get userActuel => FirebaseAuth.instance.currentUser;
 
-  bool enRecherche = false;
-  bool enEnvoi = false;
   Map<String, dynamic>? compteTrouve;
-  String? texteErreurRecherche;
+  bool chargement = false;
 
-  @override
-  void dispose() {
-    emailInput.dispose();
-    super.dispose();
-  }
+  CollectionReference<Map<String, dynamic>> get demandes =>
+      db.collection('trusted_contacts');
 
-  void afficherNotif(String msg, {bool erreur = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: erreur ? Colors.redAccent : Colors.green.shade700,
-      ),
-    );
-  }
-
-  // Recherche d'un membre via son email dans la collection "users"
+  // البحث على حساب باستعمال Email
   Future<void> chercherCompte() async {
+    final u = userActuel;
+
+    if (u == null) {
+      afficherMessage('Veuillez vous connecter');
+      return;
+    }
+
     final emailCherche = emailInput.text.trim().toLowerCase();
 
     if (emailCherche.isEmpty) {
-      setState(() {
-        compteTrouve = null;
-        texteErreurRecherche = 'Saisis une adresse e-mail.';
-      });
+      afficherMessage('Entrez une adresse email');
       return;
     }
 
-    if (userActuel == null) {
-      afficherNotif('Connecte-toi avant de continuer.', erreur: true);
-      return;
-    }
-
-    final monEmail = (userActuel!.email ?? '').toLowerCase();
-    if (emailCherche == monEmail) {
-      setState(() {
-        compteTrouve = null;
-        texteErreurRecherche = 'Tu ne peux pas t\'ajouter toi-même.';
-      });
+    if (emailCherche == (u.email ?? '').toLowerCase()) {
+      afficherMessage('Vous ne pouvez pas vous ajouter vous-même');
       return;
     }
 
     setState(() {
-      enRecherche = true;
+      chargement = true;
       compteTrouve = null;
-      texteErreurRecherche = null;
     });
 
     try {
-      final res = await db
+      final resultat = await db
           .collection('users')
           .where('email', isEqualTo: emailCherche)
           .limit(1)
           .get();
 
-      if (res.docs.isEmpty) {
-        setState(() {
-          texteErreurRecherche = 'Aucun compte trouvé avec cet e-mail.';
-        });
+      if (resultat.docs.isEmpty) {
+        afficherMessage('Aucun compte trouvé avec cet email');
       } else {
-        final doc = res.docs.first;
-        final d = doc.data();
-        setState(() {
-          compteTrouve = {
-            'uid': doc.id,
-            'nom': (d['nom'] ?? 'Membre').toString(),
-            'email': (d['email'] ?? emailCherche).toString(),
-            'telephone': (d['telephone'] ?? '').toString(),
-          };
-        });
+        final doc = resultat.docs.first;
+        final data = doc.data();
+
+        // Le document users doit avoir comme ID le UID Firebase.
+        final uidTrouve = (data['uid'] ?? doc.id).toString();
+
+        if (uidTrouve == u.uid) {
+          afficherMessage('Ce compte est votre compte actuel');
+        } else {
+          setState(() {
+            compteTrouve = {
+              'uid': uidTrouve,
+              'nom': data['nom'] ?? data['prenom'] ?? 'Membre',
+              'email': data['email'] ?? emailCherche,
+            };
+          });
+        }
       }
     } catch (e) {
-      setState(() {
-        texteErreurRecherche = 'Problème pendant la recherche.';
-      });
-      afficherNotif('Erreur recherche : $e', erreur: true);
+      afficherMessage('Erreur de recherche : $e');
     } finally {
       if (mounted) {
-        setState(() => enRecherche = false);
+        setState(() {
+          chargement = false;
+        });
       }
     }
   }
 
-  // Envoi d'une demande de contact de confiance (statut "pending")
-  Future<void> envoyerDemande(Map<String, dynamic> cible) async {
+  // Récupérer le nom du compte connecté
+  Future<String> recupererMonNom(User u) async {
+    final doc = await db.collection('users').doc(u.uid).get();
+
+    if (doc.exists) {
+      final data = doc.data();
+      return (data?['nom'] ?? data?['prenom'] ?? u.email ?? 'Membre')
+          .toString();
+    }
+
+    return u.email ?? 'Membre';
+  }
+
+  // Envoyer une invitation
+  Future<void> envoyerDemande() async {
     final u = userActuel;
-    if (u == null) return;
+    final cible = compteTrouve;
+
+    if (u == null || cible == null) return;
 
     final String monId = u.uid;
-    final String monMail = (u.email ?? '').toLowerCase();
     final String cibleId = cible['uid'].toString();
     final String cibleMail = cible['email'].toString().toLowerCase();
 
-    if (monId == cibleId) return;
-
-    setState(() => enEnvoi = true);
+    if (monId == cibleId) {
+      afficherMessage('Vous ne pouvez pas vous ajouter vous-même');
+      return;
+    }
 
     try {
-      String monNom = monMail;
-      final monProfil = await db.collection('users').doc(monId).get();
-      if (monProfil.exists && monProfil.data()?['nom'] != null) {
-        monNom = monProfil.data()!['nom'].toString();
-      }
-
-      // Vérifier si une demande existe déjà entre les deux comptes
-      final dejaEnvoye = await db
-          .collection('trusted_contacts')
+      final dejaEnvoyee = await demandes
           .where('fromUid', isEqualTo: monId)
           .where('toUid', isEqualTo: cibleId)
           .get();
 
-      final dejaRecu = await db
-          .collection('trusted_contacts')
+      final dejaRecue = await demandes
           .where('fromUid', isEqualTo: cibleId)
           .where('toUid', isEqualTo: monId)
           .get();
 
-      final liensExistants = [...dejaEnvoye.docs, ...dejaRecu.docs];
-
-      for (final item in liensExistants) {
-        final etat = (item.data()['status'] ?? '').toString();
-        if (etat == 'accepted') {
-          afficherNotif(
-            'Ce contact est déjà accepté dans ta liste.',
-            erreur: true,
-          );
-          return;
-        }
-        if (etat == 'pending') {
-          afficherNotif(
-            'Une invitation est déjà en cours.',
-            erreur: true,
-          );
-          return;
-        }
+      if (dejaEnvoyee.docs.isNotEmpty ||
+          dejaRecue.docs.isNotEmpty) {
+        afficherMessage('Une invitation existe déjà');
+        return;
       }
 
-      await db.collection('trusted_contacts').add({
+      final monNom = await recupererMonNom(u);
+
+      await demandes.add({
         'fromUid': monId,
-        'fromEmail': monMail,
+        'fromEmail': (u.email ?? '').toLowerCase(),
         'fromNom': monNom,
         'toUid': cibleId,
         'toEmail': cibleMail,
@@ -171,70 +150,66 @@ class _ContactsConfianceScreenState extends State<ContactsConfianceScreen> {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
-      afficherNotif('Invitation envoyée à ${cible['email']}');
+      if (!mounted) return;
+
       setState(() {
         compteTrouve = null;
         emailInput.clear();
       });
+
+      afficherMessage('Invitation envoyée avec succès');
     } catch (e) {
-      afficherNotif('Envoi impossible : $e', erreur: true);
-    } finally {
-      if (mounted) {
-        setState(() => enEnvoi = false);
-      }
+      afficherMessage('Erreur d’envoi : $e');
     }
   }
 
-  // Mise à jour du statut d'une invitation ("accepted" ou "rejected")
-  Future<void> repondreInvitation(String docId, String nouvelEtat) async {
+  // Accepter ou refuser une invitation
+  Future<void> repondreInvitation(
+      String documentId,
+      String statut,
+      ) async {
+    final u = userActuel;
+
+    if (u == null) return;
+
     try {
-      await db.collection('trusted_contacts').doc(docId).update({
-        'status': nouvelEtat,
+      await demandes.doc(documentId).update({
+        'status': statut,
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
-      if (nouvelEtat == 'accepted') {
-        afficherNotif('Invitation acceptée');
-      } else {
-        afficherNotif('Invitation refusée');
-      }
+      afficherMessage(
+        statut == 'accepted'
+            ? 'Invitation acceptée'
+            : 'Invitation refusée',
+      );
     } catch (e) {
-      afficherNotif('Mise à jour échouée : $e', erreur: true);
+      afficherMessage('Erreur : $e');
     }
   }
 
-  // Suppression définitive d'un contact de confiance
-  Future<void> retirerContact(String docId, String nomAffiche) async {
-    final bool? valider = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Retirer le contact'),
-        content: Text('Supprimer "$nomAffiche" des contacts de confiance ?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Non'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.redAccent,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Oui, supprimer'),
-          ),
-        ],
-      ),
-    );
-
-    if (valider != true) return;
-
+  // Supprimer un contact
+  Future<void> retirerContact(String documentId) async {
     try {
-      await db.collection('trusted_contacts').doc(docId).delete();
-      afficherNotif('Contact supprimé');
+      await demandes.doc(documentId).delete();
+      afficherMessage('Contact supprimé');
     } catch (e) {
-      afficherNotif('Suppression impossible : $e', erreur: true);
+      afficherMessage('Erreur de suppression : $e');
     }
+  }
+
+  void afficherMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  @override
+  void dispose() {
+    emailInput.dispose();
+    super.dispose();
   }
 
   @override
@@ -242,317 +217,242 @@ class _ContactsConfianceScreenState extends State<ContactsConfianceScreen> {
     final u = userActuel;
 
     if (u == null) {
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Contacts de confiance'),
-          backgroundColor: violetTheme,
-          foregroundColor: Colors.white,
-        ),
-        body: const Center(
-          child: Text('Session expirée : reconnecte-toi.'),
+      return const Scaffold(
+        body: Center(
+          child: Text('Veuillez vous connecter'),
         ),
       );
     }
 
-    final String monId = u.uid;
+    final monId = u.uid;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F1FA),
       appBar: AppBar(
         title: const Text('Contacts de confiance'),
-        backgroundColor: violetTheme,
+        backgroundColor: Colors.blue,
         foregroundColor: Colors.white,
       ),
-      body: ListView(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'Ajouter un proche par e-mail',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: emailInput,
-                          keyboardType: TextInputType.emailAddress,
-                          decoration: InputDecoration(
-                            hintText: 'nom@exemple.com',
-                            prefixIcon: Icon(Icons.search, color: violetTheme),
-                            filled: true,
-                            fillColor: const Color(0xFFF5F1FA),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                          onSubmitted: (_) => chercherCompte(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton(
-                        onPressed: enRecherche ? null : chercherCompte,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: violetTheme,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 15,
-                          ),
-                        ),
-                        child: enRecherche
-                            ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                            : const Text('Chercher'),
-                      ),
-                    ],
-                  ),
-                  if (texteErreurRecherche != null) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      texteErreurRecherche!,
-                      style: const TextStyle(color: Colors.redAccent),
-                    ),
-                  ],
-                  if (compteTrouve != null) ...[
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF5F1FA),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        children: [
-                          CircleAvatar(
-                            backgroundColor: violetTheme,
-                            foregroundColor: Colors.white,
-                            child: const Icon(Icons.person_outline),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  compteTrouve!['nom'].toString(),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                Text(
-                                  compteTrouve!['email'].toString(),
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.black54,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          ElevatedButton(
-                            onPressed: enEnvoi
-                                ? null
-                                : () => envoyerDemande(compteTrouve!),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: violetTheme,
-                              foregroundColor: Colors.white,
-                            ),
-                            child: enEnvoi
-                                ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                                : const Text('Inviter'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Ajouter un contact
+            const Text(
+              'Ajouter un contact',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
               ),
             ),
-          ),
 
-          const SizedBox(height: 18),
+            const SizedBox(height: 12),
 
-          // Bloc 2 : Demandes reçues en attente ("pending")
-          const Text(
-            'Invitations reçues',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-          ),
-          const SizedBox(height: 8),
-          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: db
-                .collection('trusted_contacts')
-                .where('toUid', isEqualTo: monId)
-                .where('status', isEqualTo: 'pending')
-                .snapshots(),
-            builder: (context, snap) {
-              if (snap.connectionState == ConnectionState.waiting) {
-                return const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: CircularProgressIndicator(),
+            TextField(
+              controller: emailInput,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
+                labelText: 'Adresse Email',
+                hintText: 'exemple@gmail.com',
+                prefixIcon: Icon(Icons.email),
+                border: OutlineInputBorder(),
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: chargement ? null : chercherCompte,
+                child: chargement
+                    ? const CircularProgressIndicator()
+                    : const Text('Rechercher'),
+              ),
+            ),
+
+            if (compteTrouve != null) ...[
+              const SizedBox(height: 12),
+              Card(
+                child: ListTile(
+                  leading: const CircleAvatar(
+                    child: Icon(Icons.person),
                   ),
-                );
-              }
-              if (snap.hasError) {
-                return Text('Erreur : ${snap.error}');
-              }
-
-              final demandes = snap.data?.docs ?? [];
-              if (demandes.isEmpty) {
-                return const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text('Aucune invitation en attente.'),
-                  ),
-                );
-              }
-
-              return Column(
-                children: demandes.map((doc) {
-                  final Map<String, dynamic> data = doc.data();
-                  final expedNom =
-                  (data['fromNom'] ?? data['fromEmail'] ?? 'Membre')
-                      .toString();
-                  final expedMail = (data['fromEmail'] ?? '').toString();
-
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      leading: Icon(Icons.mark_email_unread, color: violetTheme),
-                      title: Text(
-                        expedNom,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      subtitle: Text(expedMail),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Accepter',
-                            icon: const Icon(Icons.check, color: Colors.green),
-                            onPressed: () =>
-                                repondreInvitation(doc.id, 'accepted'),
-                          ),
-                          IconButton(
-                            tooltip: 'Refuser',
-                            icon: const Icon(
-                              Icons.close,
-                              color: Colors.redAccent,
-                            ),
-                            onPressed: () =>
-                                repondreInvitation(doc.id, 'rejected'),
-                          ),
-                        ],
-                      ),
+                  title: Text(compteTrouve!['nom'].toString()),
+                  subtitle: Text(compteTrouve!['email'].toString()),
+                  trailing: IconButton(
+                    icon: const Icon(
+                      Icons.person_add,
+                      color: Colors.blue,
                     ),
-                  );
-                }).toList(),
-              );
-            },
-          ),
+                    onPressed: envoyerDemande,
+                  ),
+                ),
+              ),
+            ],
 
-          const SizedBox(height: 18),
+            const SizedBox(height: 25),
 
+            // Invitations reçues
+            const Text(
+              'Invitations reçues',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
 
-          const Text(
-            'Mes contacts de confiance',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-          ),
-          const SizedBox(height: 8),
-          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: db
-                .collection('trusted_contacts')
-                .where('participants', arrayContains: monId)
-                .snapshots(),
-            builder: (context, snap) {
-              if (snap.connectionState == ConnectionState.waiting) {
-                return const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
+            const SizedBox(height: 10),
+
+            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: demandes
+                  .where('toUid', isEqualTo: monId)
+                  .where('status', isEqualTo: 'pending')
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Text('Erreur : ${snapshot.error}');
+                }
+
+                if (snapshot.connectionState ==
+                    ConnectionState.waiting) {
+                  return const Center(
                     child: CircularProgressIndicator(),
-                  ),
-                );
-              }
-              if (snap.hasError) {
-                return Text('Erreur : ${snap.error}');
-              }
+                  );
+                }
 
-              final acceptes = (snap.data?.docs ?? []).where((doc) {
-                final Map<String, dynamic> data = doc.data();
-                return (data['status'] ?? '').toString() == 'accepted';
-              }).toList();
+                final invitations = snapshot.data?.docs ?? [];
 
-              if (acceptes.isEmpty) {
-                return const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text('Aucun contact de confiance actif.'),
-                  ),
-                );
-              }
+                if (invitations.isEmpty) {
+                  return const Text('Aucune invitation en attente');
+                }
 
-              return Column(
-                children: acceptes.map((doc) {
-                  final Map<String, dynamic> data = doc.data();
-                  final bool jaiEnvoye = data['fromUid'] == monId;
-                  final String nomContact = jaiEnvoye ? (data['toNom'] ?? data['toEmail'] ?? 'Contact').toString()
-                      : (data['fromNom'] ?? data['fromEmail'] ?? 'Contact')
-                      .toString();
-                  final String mailContact = jaiEnvoye
-                      ? (data['toEmail'] ?? '').toString()
-                      : (data['fromEmail'] ?? '').toString();
+                return Column(
+                  children: invitations.map((doc) {
+                    final data = doc.data();
 
-                  return Card(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    child: ListTile(
-                      leading: const Icon(
-                        Icons.shield_outlined,
-                        color: Colors.green,
-                      ),
-                      title: Text(
-                        nomContact,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      subtitle: Text(mailContact),
-                      trailing: IconButton(
-                        tooltip: 'Supprimer',
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          color: Colors.redAccent,
+                    return Card(
+                      child: ListTile(
+                        leading: const CircleAvatar(
+                          child: Icon(Icons.person),
                         ),
-                        onPressed: () => retirerContact(doc.id, nomContact),
+                        title: Text(
+                          data['fromNom']?.toString() ?? 'Membre',
+                        ),
+                        subtitle: Text(
+                          data['fromEmail']?.toString() ?? '',
+                        ),
+                        trailing: Wrap(
+                          spacing: 4,
+                          children: [
+                            IconButton(
+                              icon: const Icon(
+                                Icons.check_circle,
+                                color: Colors.green,
+                              ),
+                              onPressed: () {
+                                repondreInvitation(
+                                  doc.id,
+                                  'accepted',
+                                );
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(
+                                Icons.cancel,
+                                color: Colors.red,
+                              ),
+                              onPressed: () {
+                                repondreInvitation(
+                                  doc.id,
+                                  'rejected',
+                                );
+                              },
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+
+            const SizedBox(height: 25),
+
+            // Contacts acceptés
+            const Text(
+              'Mes contacts de confiance',
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: demandes
+                  .where('participants', arrayContains: monId)
+                  .where('status', isEqualTo: 'accepted')
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Text('Erreur : ${snapshot.error}');
+                }
+
+                if (snapshot.connectionState ==
+                    ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(),
                   );
-                }).toList(),
-              );
-            },
-          ),
-        ],
+                }
+
+                final contacts = snapshot.data?.docs ?? [];
+
+                if (contacts.isEmpty) {
+                  return const Text('Aucun contact accepté');
+                }
+
+                return Column(
+                  children: contacts.map((doc) {
+                    final data = doc.data();
+
+                    final bool jeSuisExpediteur =
+                        data['fromUid'] == monId;
+
+                    final nom = jeSuisExpediteur
+                        ? data['toNom']
+                        : data['fromNom'];
+
+                    final email = jeSuisExpediteur
+                        ? data['toEmail']
+                        : data['fromEmail'];
+
+                    return Card(
+                      child: ListTile(
+                        leading: const CircleAvatar(
+                          child: Icon(Icons.person),
+                        ),
+                        title: Text(nom?.toString() ?? 'Membre'),
+                        subtitle: Text(email?.toString() ?? ''),
+                        trailing: IconButton(
+                          icon: const Icon(
+                            Icons.delete,
+                            color: Colors.red,
+                          ),
+                          onPressed: () {
+                            retirerContact(doc.id);
+                          },
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
